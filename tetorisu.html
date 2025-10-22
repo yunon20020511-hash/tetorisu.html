@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>10分で作るテトリス（完全版）</title>
+<style>
+  body{height:100vh;margin:0;display:flex;align-items:center;justify-content:center;background:#111;}
+  canvas{background:#000;border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,0.7);}
+  .hint{position:fixed;left:10px;top:10px;color:#ddd;font-family:monospace}
+</style>
+</head>
+<body>
+<div class="hint">← → : 移動　↑ : 回転　↓ : 早く落とす</div>
+<canvas id="c" width="240" height="480"></canvas>
+
+<script>
+// ==== 設定 ====
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const COLS = 10, ROWS = 20, BLOCK = 24;
+canvas.width = COLS * BLOCK;
+canvas.height = ROWS * BLOCK;
+
+// 盤面（0 = 空き）
+const board = Array.from({length: ROWS}, () => Array(COLS).fill(0));
+
+// テトロミノ（1 はブロックあり）
+const TETROMINOES = {
+  I: [[1,1,1,1]],
+  O: [[1,1],[1,1]],
+  T: [[0,1,0],[1,1,1]],
+  S: [[0,1,1],[1,1,0]],
+  Z: [[1,1,0],[0,1,1]],
+  J: [[1,0,0],[1,1,1]],
+  L: [[0,0,1],[1,1,1]]
+};
+const PIECES = Object.keys(TETROMINOES);
+
+// 色（index 0 は空き）
+const COLORS = ['#000000','#00f0f0','#f0a000','#a000f0','#00f000','#f00000','#f0f000','#9090ff'];
+
+// 現在のピース
+let piece = createPiece();
+let pos = {x: Math.floor(COLS/2) - 1, y: 0};
+let dropInterval = 800;
+let lastTime = 0;
+let dropCounter = 0;
+let gameOver = false;
+
+// ==== ヘルパー ====
+function cloneShape(shape){
+  return shape.map(r => r.slice());
+}
+
+function createPiece(){
+  const key = PIECES[Math.floor(Math.random()*PIECES.length)];
+  const shape = cloneShape(TETROMINOES[key]);
+  // map 1 -> numeric id for color (so we can store in board)
+  // assign a color id from 1..7 based on key index to vary color
+  const colorId = PIECES.indexOf(key) + 1;
+  const numeric = shape.map(row => row.map(v => v ? colorId : 0));
+  return numeric;
+}
+
+// 描画
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  // 盤面
+  for(let y=0;y<ROWS;y++){
+    for(let x=0;x<COLS;x++){
+      const v = board[y][x];
+      if(v){
+        drawBlock(x,y, COLORS[v]);
+      } else {
+        // optional: grid lines
+        ctx.strokeStyle = '#111';
+        ctx.strokeRect(x*BLOCK, y*BLOCK, BLOCK, BLOCK);
+      }
+    }
+  }
+  // 現在ピース
+  for(let y=0;y<piece.length;y++){
+    for(let x=0;x<piece[y].length;x++){
+      if(piece[y][x]){
+        drawBlock(pos.x + x, pos.y + y, COLORS[piece[y][x]]);
+      }
+    }
+  }
+}
+
+function drawBlock(x,y,color){
+  ctx.fillStyle = color;
+  ctx.fillRect(x*BLOCK + 1, y*BLOCK + 1, BLOCK - 2, BLOCK - 2);
+}
+
+// 衝突判定（dx,dy オフセットでチェック）
+function collide(testX = pos.x, testY = pos.y, testPiece = piece){
+  for(let y=0;y<testPiece.length;y++){
+    for(let x=0;x<testPiece[y].length;x++){
+      if(testPiece[y][x]){
+        const boardX = testX + x;
+        const boardY = testY + y;
+        // 壁・床チェック
+        if(boardX < 0 || boardX >= COLS || boardY >= ROWS){
+          return true;
+        }
+        // 盤面のブロックと被るか（boardY may be <0 when spawning）
+        if(boardY >= 0 && board[boardY][boardX]){
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+// マージ（ピースを盤面に固定）
+function merge(){
+  for(let y=0;y<piece.length;y++){
+    for(let x=0;x<piece[y].length;x++){
+      if(piece[y][x]){
+        const bx = pos.x + x;
+        const by = pos.y + y;
+        if(by >= 0 && by < ROWS && bx >= 0 && bx < COLS){
+          board[by][bx] = piece[y][x];
+        }
+      }
+    }
+  }
+}
+
+// 行消去
+function sweep(){
+  let lines = 0;
+  for(let y = ROWS - 1; y >= 0; y--){
+    if(board[y].every(v => v !== 0)){
+      board.splice(y, 1);
+      board.unshift(Array(COLS).fill(0));
+      lines++;
+      y++; // 再チェック（同じ y が新しい行になるため）
+    }
+  }
+  return lines;
+}
+
+// 回転（時計回り）
+function rotateMatrix(m){
+  const H = m.length, W = m[0].length;
+  const res = Array.from({length: W}, (_,i) => Array(H).fill(0));
+  for(let y=0;y<H;y++){
+    for(let x=0;x<W;x++){
+      res[x][H-1-y] = m[y][x];
+    }
+  }
+  return res;
+}
+
+// スポーン
+function spawn(){
+  piece = createPiece();
+  pos = {x: Math.floor(COLS/2) - Math.floor(piece[0].length/2), y: -1};
+  if(collide(pos.x, pos.y, piece)){
+    gameOver = true;
+  }
+}
+
+// ゲームオーバー表示
+function showGameOver(){
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(0, canvas.height/2 - 40, canvas.width, 80);
+  ctx.fillStyle = '#fff';
+  ctx.font = '20px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Game Over', canvas.width/2, canvas.height/2 + 6);
+}
+
+// ==== 入力 ====
+document.addEventListener('keydown', e => {
+  if(gameOver) return;
+  if(e.key === 'ArrowLeft'){
+    if(!collide(pos.x - 1, pos.y, piece)) pos.x--;
+    draw();
+  } else if(e.key === 'ArrowRight'){
+    if(!collide(pos.x + 1, pos.y, piece)) pos.x++;
+    draw();
+  } else if(e.key === 'ArrowDown'){
+    if(!collide(pos.x, pos.y + 1, piece)) pos.y++;
+    else { // 地面にいるなら固定して次へ
+      merge();
+      sweep();
+      spawn();
+    }
+    draw();
+  } else if(e.key === 'ArrowUp'){
+    const rotated = rotateMatrix(piece);
+    // wall kick（簡易）: 回転後に衝突していたら左右に1〜2回ずらして試す
+    if(!collide(pos.x, pos.y, rotated)){
+      piece = rotated;
+    } else if(!collide(pos.x - 1, pos.y, rotated)){
+      pos.x--;
+      piece = rotated;
+    } else if(!collide(pos.x + 1, pos.y, rotated)){
+      pos.x++;
+      piece = rotated;
+    }
+    draw();
+  }
+});
+
+// ==== メインループ ====
+function update(time = 0){
+  if(gameOver){
+    draw();
+    showGameOver();
+    return;
+  }
+  const delta = time - lastTime;
+  lastTime = time;
+  dropCounter += delta;
+  if(dropCounter > dropInterval){
+    pos.y++;
+    if(collide(pos.x, pos.y, piece)){
+      pos.y--;
+      merge();
+      sweep();
+      spawn();
+    }
+    dropCounter = 0;
+  }
+  draw();
+  requestAnimationFrame(update);
+}
+
+// 初期化
+spawn();
+update();
+
+</script>
+</body>
+</html>
